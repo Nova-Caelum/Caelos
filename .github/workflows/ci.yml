@@ -21,6 +21,7 @@ jobs:
       - run: npm ci
       - run: npm run build:ui
       - run: npm run test:dashboard
+      - run: npm run test:taskgraph-refresh
       - name: Build the app and refuse any credential in the client bundle
         run: |
           npm run build
@@ -40,6 +41,7 @@ jobs:
       - name: Install Chromium system dependencies
         if: steps.browsers.outputs.cache-hit == 'true'
         run: npx playwright install-deps chromium
+      - run: npm run test:taskgraph-refresh:browser
       - name: Start ui preview server
         run: |
           npm run preview:ui > preview.log 2>&1 &

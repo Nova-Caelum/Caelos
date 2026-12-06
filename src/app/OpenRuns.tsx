@@ -2,9 +2,10 @@
 // Shown on the project page and on the module page (runs are not linked to modules
 // yet, so a module shows its project's runs). Reads `GET /api/projects/<code>/runs`.
 // A server without the runs route (404) gets no section at all, not an error.
-import { useEffect, useState, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Badge, Text, type Tone } from "@nova-caelum/ui";
 import { failureReason, isMissingRoute } from "./failures";
+import { useLiveQuery } from "./useTaskGraphRefresh";
 
 /** One run, as the engine's door lists it. */
 export type Run = { goal: string; status: string | null; current_node: string | null; run_folder: string; open: boolean };
@@ -55,24 +56,19 @@ export function OpenRuns({ projectCode, load, where, className, after }: {
   const [error, setError] = useState<string | null>(null);
   const [route, setRoute] = useState(runsRoute);
 
-  useEffect(() => {
-    if (runsRoute === "absent") return;
-    let cancelled = false;
-    setRuns(null); setError(null);
-    load(projectCode)
-      .then(all => {
-        runsRoute = "present";
-        if (!cancelled) { setRoute(runsRoute); setRuns(all.filter(run => run.open)); }
-      })
-      .catch(e => {
-        // A 404 means this server has no runs at all: hide, say nothing. Any other
-        // failure is shown in place, quietly — not as a toast on every page open.
-        runsRoute = isMissingRoute(e) ? "absent" : "present";
-        if (!cancelled) { setRoute(runsRoute); if (runsRoute === "present") setError(failureReason(e)); }
-      });
-    return () => { cancelled = true; };
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- re-read per project, not per loader identity
-  }, [projectCode]);
+  useLiveQuery(`runs:${projectCode}`, {
+    read: () => runsRoute === "absent" ? Promise.resolve(null) : load(projectCode),
+    apply: all => {
+      if (all === null) return;
+      runsRoute = "present";
+      setRoute(runsRoute); setRuns(all.filter(run => run.open)); setError(null);
+    },
+    fail: error => {
+      runsRoute = isMissingRoute(error) ? "absent" : "present";
+      setRoute(runsRoute);
+      if (runsRoute === "present") setError(failureReason(error));
+    },
+  }, route !== "absent");
 
   if (route !== "present") return null;
   return (
