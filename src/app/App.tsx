@@ -19,6 +19,8 @@ import { ApiError, apiErrorFromResponse, clearFailure, reportFailure } from "./f
 import { OpenRuns, type Run } from "./OpenRuns";
 import type { WorklogRow } from "./WorklogTab";
 import { DashboardView } from "./dashboard/DashboardView";
+import { taskGraphRefresh } from "./taskgraph-refresh.mjs";
+import { useLiveQuery, useRefreshPause, useTaskGraphRefreshHost } from "./useTaskGraphRefresh";
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 
@@ -452,6 +454,11 @@ export const loadProjectWorklog = (projectCode: string) => api<WorklogRow[]>(`/p
 // upsert_*/update_project/etc tools directly, instead of duplicating REST PATCH/DELETE
 // routes. Reads stay on the REST facade (/api/*), which is cheaper for list views.
 async function api<T>(path: string, opts?: RequestInit): Promise<T> {
+  const read = !opts?.method || ["GET", "HEAD"].includes(opts.method.toUpperCase());
+  return read ? apiRequest<T>(path, opts) : taskGraphRefresh.write(() => apiRequest<T>(path, opts));
+}
+
+async function apiRequest<T>(path: string, opts?: RequestInit): Promise<T> {
   // Dev fallback: no backend configured → in-memory mock
   if (!API_BASE) return mockApi<T>(path, opts);
 
@@ -1421,6 +1428,7 @@ export function ActivityButton({ entityType, entityId, projectId, onAddNote }: {
   const [posting, setPosting] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const postingRef = useRef(false);
+  useRefreshPause(open);
   const activityPanelRef = useRef<HTMLDivElement>(null);
   function loadEntries() {
     setLoading(true); setLoadError(false);
@@ -1606,16 +1614,18 @@ function ProjectNavTree({ project, onSelectTask }: {
   const [loading, setLoading] = useState(true);
   const [expandedMods, setExpandedMods] = useState<Set<string>>(new Set());
 
-  useEffect(() => {
-    setLoading(true);
-    Promise.all([
-      api<Mod[]>(`/projects/${project.id}/modules`).catch(() => [] as Mod[]),
-      api<WorkItem[]>(`/projects/${project.id}/work-items`).catch(() => [] as WorkItem[]),
-    ]).then(([m, t]) => {
+  useLiveQuery(`nav:${project.id}`, {
+    read: () => Promise.all([
+      api<Mod[]>(`/projects/${project.id}/modules`),
+      api<WorkItem[]>(`/projects/${project.id}/work-items`),
+    ]),
+    apply: ([m, t]) => {
       setMods(m.filter(x => x.state !== "archived"));
       setTasks(t.filter(x => !x.parent_item_id && x.state !== "archived"));
-    }).finally(() => setLoading(false));
-  }, [project.id]);
+    },
+    fail: error => reportFailure("Failed to refresh project navigation", error),
+    loading: setLoading,
+  });
 
   if (loading) return <div className="px-8 py-1"><Spinner /></div>;
 
@@ -2208,7 +2218,7 @@ function ModuleDetailSlideOver({ mod, allItems, cycles, projectName, onBack, onC
 
         {/* Runs are not linked to modules yet, so a module shows its project's runs.
             On a server without runs the section, and its divider, are not rendered. */}
-        <OpenRuns projectCode={mod.project_id} load={loadProjectRuns} where="module" after={divider} />
+        <OpenRuns key={mod.project_id} projectCode={mod.project_id} load={loadProjectRuns} where="module" after={divider} />
 
         {/* Tasks in module */}
         <div>
@@ -2539,22 +2549,23 @@ export function TasksPane({ projectId, projectName, pendingTaskId, onClearPendin
   // Cycle picker: targets a single task or a whole module
   const [cycleTarget, setCycleTarget] = useState<{ type: "task"; task: WorkItem } | { type: "module"; mod: Mod } | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const [itemsData, modsData, cyclesData, membersData] = fixtureMode
+  useRefreshPause(Boolean(items.some(item => item.id === selectedTaskId) || mods.some(mod => mod.id === selectedModId) || creatingTask || creatingMod ||
+    moveTargetTask || promotingTask || cycleTarget || deleteTask || deleteMod || taskSaving || modSaving || moveSaving));
+  const load = useLiveQuery(`tasks:${projectId}:${fixtureMode}`, {
+    read: async () => fixtureMode
         ? [
           FOUNDRY_DEMO_ITEMS,
           FOUNDRY_DEMO_MODULES,
           FOUNDRY_DEMO_CYCLES,
           FOUNDRY_DEMO_PROJECT.team.map((name, index) => ({ id: `foundry-member-${index}`, project_id: projectId, name })),
-        ]
+        ] as [WorkItem[], Mod[], Cycle[], ProjectMember[]]
         : await Promise.all([
           api<WorkItem[]>(`/projects/${projectId}/work-items`),
           api<Mod[]>(`/projects/${projectId}/modules`),
           api<Cycle[]>(`/projects/${projectId}/cycles`),
           api<ProjectMember[]>(`/projects/${projectId}/members`).catch(() => [] as ProjectMember[]),
-        ]);
+        ]),
+    apply: ([itemsData, modsData, cyclesData, membersData]) => {
       // Hide archived from the project view entirely — accessible only via Settings → Archived.
       // This keeps the state filter dropdown consistent (its "Archived" option is redundant here; kept for parity with other states).
       const activeMods  = modsData.filter(m => m.state !== "archived");
@@ -2576,11 +2587,11 @@ export function TasksPane({ projectId, projectName, pendingTaskId, onClearPendin
         ...sortedItems.filter(w => !w.module_id && !w.parent_item_id).map(w => ({ id: w.id, position: w.position, created_at: w.created_at, isModule: false })),
       ].sort(positionCompare);
       setItemOrder(rootEntries.map(e => e.id));
-    } catch (error) { reportFailure("Failed to load project data", error); }
-    finally { setLoading(false); }
-  }, [fixtureMode, projectId]);
+    },
+    fail: error => reportFailure("Failed to load project data", error),
+    loading: setLoading,
+  }, !fixtureMode);
 
-  useEffect(() => { load(); }, [load]);
   useEffect(() => { if (pendingTaskId) { setSelectedTaskId(pendingTaskId); onClearPending(); } }, [pendingTaskId]);
 
   const selectedTask = selectedTaskId ? items.find(i => i.id === selectedTaskId) ?? null : null;
@@ -3269,22 +3280,22 @@ export function CyclesTab({ projectId }: { projectId: string }) {
   const [form, setForm] = useState(EMPTY_CYCLE_FORM);
   const [saving, setSaving] = useState(false);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const data = await api<Cycle[]>(`/projects/${projectId}/cycles`);
-      // Hide archived cycles from the tab (accessible via Settings → Archived).
+  useRefreshPause(Boolean(creating || editCycle || deleteCycle || saving));
+  const load = useLiveQuery(`cycles:${projectId}`, {
+    read: () => Promise.all([
+      api<Cycle[]>(`/projects/${projectId}/cycles`),
+      api<WorkItem[]>(`/projects/${projectId}/work-items`),
+    ]),
+    apply: ([data, allItems]) => {
       const activeCycles = data.filter(c => c.state !== "archived");
-      setCycles(activeCycles);
-      const allItems = await api<WorkItem[]>(`/projects/${projectId}/work-items`).catch(() => [] as WorkItem[]);
       const countMap: Record<string, number> = {};
       activeCycles.forEach(c => { countMap[c.id] = allItems.filter(w => w.cycle_id === c.id).length; });
+      setCycles(activeCycles);
       setCounts(countMap);
-    } catch (error) { reportFailure("Failed to load cycles", error); }
-    finally { setLoading(false); }
-  }, [projectId]);
-
-  useEffect(() => { load(); }, [load]);
+    },
+    fail: error => reportFailure("Failed to load cycles", error),
+    loading: setLoading,
+  });
 
   useCmdEnter(async () => { if (creating) await create(); }, creating);
 
@@ -3494,20 +3505,17 @@ export function ProjectInfoTab({ project, onSave, onSwitchTab }: {
     });
   }, [project.id, project.name, project.description, project.folder_path, project.status, project.owner]);
 
-  // Fetch team (ProjectMember table) + task assignees (auto-rollup, per Daniel spec 2026-07-27).
-  useEffect(() => {
-    let cancelled = false;
-    Promise.all([
-      api<ProjectMember[]>(`/projects/${project.id}/members`).catch(() => [] as ProjectMember[]),
-      api<WorkItem[]>(`/projects/${project.id}/work-items`).catch(() => [] as WorkItem[]),
-    ]).then(([m, items]) => {
-      if (cancelled) return;
+  useLiveQuery(`project-info:${project.id}`, {
+    read: () => Promise.all([
+      api<ProjectMember[]>(`/projects/${project.id}/members`),
+      api<WorkItem[]>(`/projects/${project.id}/work-items`),
+    ]),
+    apply: ([m, items]) => {
       setMembers(m);
-      const uniqueAssignees = Array.from(new Set(items.map(i => i.assignee).filter(Boolean)));
-      setAssignees(uniqueAssignees);
-    });
-    return () => { cancelled = true; };
-  }, [project.id]);
+      setAssignees(Array.from(new Set(items.map(i => i.assignee).filter(Boolean))));
+    },
+    fail: error => reportFailure("Failed to refresh project team", error),
+  });
 
   const memberNames = new Set(members.map(m => m.name));
   const rolledUp = assignees.filter(a => !memberNames.has(a));
@@ -3519,6 +3527,7 @@ export function ProjectInfoTab({ project, onSave, onSwitchTab }: {
     form.folder_path !== (project.folder_path ?? "") ||
     form.status !== project.status ||
     form.owner !== (project.owner ?? "");
+  useRefreshPause(dirty || saving);
 
   async function handleSave() {
     if (!form.name.trim()) { toast.error("Name is required"); return; }
@@ -3654,20 +3663,20 @@ function InitiativeView({ initiative, allProjects, onUpdateInit }: {
     finally { setLinkSaving(false); }
   }
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    try { const data = await api<InitLinks>(`/initiatives/${initiative.id}/links`); setLinks(data); }
-    catch { setLinks({ project_ids: [], module_ids: [], work_item_ids: [] }); }
-    finally { setLoading(false); }
-  }, [initiative.id]);
-
-  useEffect(() => { load(); }, [load]);
-
-  useEffect(() => {
-    if (!links.project_ids.length) { setAllItems([]); setAllMods([]); return; }
-    Promise.all(links.project_ids.map(pid => api<WorkItem[]>(`/projects/${pid}/work-items`).catch(() => [] as WorkItem[]))).then(r => setAllItems(r.flat()));
-    Promise.all(links.project_ids.map(pid => api<Mod[]>(`/projects/${pid}/modules`).catch(() => [] as Mod[]))).then(r => setAllMods(r.flat()));
-  }, [links.project_ids]);
+  useRefreshPause(linkingProjects || pickItems || pickMods || Boolean(newDocPath) || linkSaving || docSaving);
+  const load = useLiveQuery(`initiative:${initiative.id}`, {
+    read: async () => {
+      const data = await api<InitLinks>(`/initiatives/${initiative.id}/links`);
+      const [items, mods] = await Promise.all([
+        Promise.all(data.project_ids.map(pid => api<WorkItem[]>(`/projects/${pid}/work-items`))),
+        Promise.all(data.project_ids.map(pid => api<Mod[]>(`/projects/${pid}/modules`))),
+      ]);
+      return { data, items: items.flat(), mods: mods.flat() };
+    },
+    apply: ({ data, items, mods }) => { setLinks(data); setAllItems(items); setAllMods(mods); },
+    fail: error => reportFailure("Failed to refresh initiative links", error),
+    loading: setLoading,
+  });
 
   async function linkProject(pid: string) {
     try { await api(`/initiatives/${initiative.id}/links`, { method: "POST", body: JSON.stringify({ initiative_id: initiative.id, project_ids: [pid], module_ids: [], work_item_ids: [] }) }); setLinks(p => ({ ...p, project_ids: [...p.project_ids, pid] })); toast.success("Project linked"); return true; }
@@ -3950,6 +3959,7 @@ function Sidebar({ projects, initiatives, selection, onSelect, onProjectsChange,
   const [iForm, setIForm] = useState({ title: "", description: "", external_id: "", state: "planned" as Initiative["state"] });
   const [saving, setSaving] = useState(false);
   const [sidebarSearch, setSidebarSearch] = useState("");
+  useRefreshPause(Boolean(creatingProject || creatingInit || editInit || deleteProject || deleteInit || showArchived || saving));
   const clampSidebarWidth = (width: number) => Math.min(480, Math.max(200, width));
   const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
     try { return clampSidebarWidth(Number(localStorage.getItem("caelos.sidebar.width")) || 224); } catch { return 224; }
@@ -4267,15 +4277,17 @@ export default function App({
     setDashboard(on);
   };
 
-  useEffect(() => {
-    Promise.all([
-      api<Project[]>("/projects").catch(() => [] as Project[]),
-      api<Initiative[]>("/initiatives").catch(() => [] as Initiative[]),
-    ]).then(([ps, is]) => {
+  useTaskGraphRefreshHost(!foundryMode);
+  const restoredSelection = useRef(false);
+  useLiveQuery(`workspace:${foundryMode}:${initialProjectName ?? ""}`, {
+    read: () => Promise.all([api<Project[]>("/projects"), api<Initiative[]>("/initiatives")]),
+    apply: ([ps, is]) => {
       const nextProjects = ps.length || !foundryMode ? ps : [FOUNDRY_DEMO_PROJECT];
       const nextInitiatives = is.length || !foundryMode ? is : [FOUNDRY_DEMO_INITIATIVE];
       setProjects(nextProjects);
       setInitiatives(nextInitiatives);
+      if (restoredSelection.current) return;
+      restoredSelection.current = true;
       // Lab-mode: initialProjectName wins over last-selection restore (design labs
       // need deterministic project targeting; VulcanDDI must load every time).
       if (initialProjectName) {
@@ -4296,8 +4308,10 @@ export default function App({
       else if (initiative) setSelection({ type: "initiative", item: initiative });
       else if (nextProjects[0]) setSelection({ type: "project", item: nextProjects[0] });
       else if (nextInitiatives[0]) setSelection({ type: "initiative", item: nextInitiatives[0] });
-    }).finally(() => setBooting(false));
-  }, [foundryMode, initialProjectName]);
+    },
+    fail: error => reportFailure("Failed to refresh projects", error),
+    loading: setBooting,
+  }, !foundryMode);
 
   useEffect(() => {
     if (!selection) return;
@@ -4330,7 +4344,7 @@ export default function App({
     try {
       const updated = await api<Project>(`/projects/${id}`, { method: "PATCH", body: JSON.stringify(patch) });
       setProjects(prev => prev.map(p => p.id === id ? updated : p));
-      if (selection?.type === "project" && selection.item.id === id) setSelection({ type: "project", item: updated });
+      setSelection(current => current?.type === "project" && current.item.id === id ? { type: "project", item: updated } : current);
       clearFailure("Failed to update project");
       toast.success("Project updated");
     } catch (error) { reportFailure("Failed to update project", error); throw error; }
@@ -4340,9 +4354,7 @@ export default function App({
     try {
       const updated = await api<Initiative>(`/initiatives/${id}`, { method: "PATCH", body: JSON.stringify(patch) });
       setInitiatives(prev => prev.map(i => i.id === id ? updated : i));
-      if (selection?.type === "initiative" && selection.item.id === id) {
-        setSelection({ type: "initiative", item: updated });
-      }
+      setSelection(current => current?.type === "initiative" && current.item.id === id ? { type: "initiative", item: updated } : current);
     } catch (error) { reportFailure("Failed to update initiative", error); throw error; }
   }
 
@@ -4400,7 +4412,7 @@ export default function App({
             />
           )
         ) : selection?.type === "initiative" ? (
-          <InitiativeView initiative={selection.item} allProjects={projects} onUpdateInit={updateInitiative} />
+          <InitiativeView key={selection.item.id} initiative={selection.item} allProjects={projects} onUpdateInit={updateInitiative} />
         ) : (
           <Welcome />
         )}

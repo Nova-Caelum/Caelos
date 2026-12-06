@@ -13,7 +13,9 @@
     "preview:ui": "npm run build:ui && vite packages/ui/preview --host 127.0.0.1 --port 5182 --strictPort",
     "test:ui": "npm run test:browser --workspace @nova-caelum/ui",
     "test:dashboard": "node --test \"tests/dashboard/*.test.mjs\"",
-    "check:client-secrets": "node scripts/check-no-client-secrets.mjs"
+    "check:client-secrets": "node scripts/check-no-client-secrets.mjs",
+    "test:taskgraph-refresh": "node --test tests/migration/taskgraph-refresh.test.mjs",
+    "test:taskgraph-refresh:browser": "node tests/migration/taskgraph-refresh-browser.mjs"
   },
   "dependencies": {
     "@emotion/react": "11.14.0",

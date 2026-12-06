@@ -12,6 +12,7 @@ import {
   MoreHorizontal, Pin, PinOff, RotateCcw,
 } from "lucide-react";
 import { failureReason, isMissingRoute } from "./failures";
+import { useLiveQuery } from "./useTaskGraphRefresh";
 
 /** One worklog entry, as the engine's door returns it. */
 export type WorklogRow = {
@@ -166,12 +167,11 @@ export function WorklogTab({ projectCode, load }: {
   const [dragging, setDragging] = useState<ColumnKey | null>(null);
   const [dropTarget, setDropTarget] = useState<ColumnKey | null>(null);
 
-  function fetchRows() {
-    setRows(null); setError(null);
-    load(projectCode).then(setRows).catch(e => setError(failureReason(e)));
-  }
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- one read per project
-  useEffect(fetchRows, [projectCode]);
+  const fetchRows = useLiveQuery(`worklog:${projectCode}`, {
+    read: () => load(projectCode),
+    apply: data => { setRows(data); setError(null); },
+    fail: error => setError(failureReason(error)),
+  });
   useEffect(() => { writeView(projectCode, view); }, [projectCode, view]);
 
   const visible = view.order.filter(key => !view.hidden.includes(key));

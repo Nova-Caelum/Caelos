@@ -91,7 +91,7 @@ export function ProjectViewLayeredShell({
                 <span>{project.folder_path}</span>
               </Text>
             )}
-            <OpenRuns projectCode={project.id} load={loadProjectRuns} where="project" className="mt-5" />
+            <OpenRuns key={project.id} projectCode={project.id} load={loadProjectRuns} where="project" className="mt-5" />
           </div>
 
           <Separator />
@@ -102,14 +102,14 @@ export function ProjectViewLayeredShell({
             value="info"
             className="flex-1 overflow-auto data-[state=inactive]:hidden"
           >
-            <ProjectInfoTab project={project} onSave={onSaveProject} onSwitchTab={setTab} />
+            <ProjectInfoTab key={project.id} project={project} onSave={onSaveProject} onSwitchTab={setTab} />
           </TabsContent>
           <TabsContent
             style={{ paddingTop: 0, minHeight: 0 }}
             value="tasks"
             className="flex-1 flex flex-col overflow-hidden data-[state=inactive]:hidden"
           >
-            <TasksPane
+            <TasksPane key={project.id}
               projectId={project.id}
               projectName={project.name}
               pendingTaskId={pendingTaskId}
@@ -122,14 +122,14 @@ export function ProjectViewLayeredShell({
             value="cycles"
             className="flex-1 flex flex-col overflow-hidden data-[state=inactive]:hidden"
           >
-            <CyclesTab projectId={project.id} />
+            <CyclesTab key={project.id} projectId={project.id} />
           </TabsContent>
           <TabsContent
             style={{ paddingTop: 0, minHeight: 0 }}
             value="team"
             className="flex-1 flex flex-col overflow-hidden data-[state=inactive]:hidden"
           >
-            <TeamTab projectId={project.id} />
+            <TeamTab key={project.id} projectId={project.id} />
           </TabsContent>
           {worklogServed && (
             <TabsContent
