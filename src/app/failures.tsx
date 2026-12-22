@@ -61,12 +61,14 @@ export async function apiErrorFromResponse(method: string, path: string, respons
 }
 
 /**
- * A 404 from a read the console treats as optional means this server does not serve
- * that route at all (Nova's ops-server has no runs or worklog read; the engine's door
- * has both). The one 404 the door gives on those routes for another reason — an
+ * A 404 or 405 from a read the console treats as optional means this server does not
+ * serve that route at all (Nova's ops-server has no runs or worklog read; the engine's
+ * door has both). The ops-server answers 405, not 404, for a path it does not know:
+ * its catch-all CORS `OPTIONS /{path}` route makes every unknown GET a "method not
+ * allowed". The one 404 the door gives on those routes for another reason — an
  * unknown project — cannot happen here, because the project was already loaded.
  */
-export const isMissingRoute = (error: unknown): boolean => error instanceof ApiError && error.status === 404;
+export const isMissingRoute = (error: unknown): boolean => error instanceof ApiError && (error.status === 404 || error.status === 405);
 
 /** The reason to show for any thrown value. */
 export function failureReason(error: unknown): string {
