@@ -11,6 +11,10 @@ deployment: `POST /accounts/{account_id}/pages/projects/caelos-console/deploymen
 `commit_hash=<the merge commit>` and `commit_dirty=false`. The API builds the head of the branch, so check that
 `main` is still at that commit, then read back the commit the deployment reports.
 
+The ready-to-run commands, with the deploy token's Bitwarden entry ID, are in the private vault (this repository is
+public): `AgentSecretBase/_wiki/reference_docs/how-to-deploy-cloudflare-workers.md`, section "Publish the console".
+No lookup of the credential index is needed. This method published `dda1874` on 2026-12-24.
+
 ## Endpoints
 
 | Route | What | Auth |
