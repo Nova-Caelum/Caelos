@@ -113,6 +113,15 @@ describe("GET /api/dashboard payload", () => {
     assert.ok(!JSON.stringify(panels).includes(SECRETS.vault));
   });
 
+  it("both worklog panels ask for bot receipts, which the ops server leaves out by default", async () => {
+    const searches = [];
+    const spy = { ...sources(), ops: async (name, args) => { if (name === "search_worklog") searches.push(args); return []; } };
+    const { verifierCloses, runtimeDeploys } = await import("../../functions/_lib/dashboard/panels.ts");
+    await verifierCloses(spy, config, NOW);
+    await runtimeDeploys(spy, null, NOW);
+    assert.deepEqual(searches.map((a) => [a.tags[0], a.exclude_bots]), [["verified-done", false], ["runtime-deploy", false]]);
+  });
+
   it("runtime_deploys.current is null when the deploy summary has no sha, false when it differs", async () => {
     const mk = (summary) => ({ ...sources(), ops: async () => [{ created_at: "2026-10-08T00:00:00Z", author: "a", summary }] });
     const { runtimeDeploys } = await import("../../functions/_lib/dashboard/panels.ts");

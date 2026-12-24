@@ -46,10 +46,10 @@ const DESCRIPTIONS = {
 
 const WORKLOG = {
   verifier: [
-    { id: "w1", author: "tg_verifier", project: "governance-evolution", summary: "VERIFIED DONE - governance-evolution:move-launcher-scripts: 1 predicate(s) discharged; verification run 0636126a-c9bb-4998-8ad2-4f3bba3a1666", tags: ["tg-verifier", "verified-done"], work_item_id: "a428e538-1b6e-4270-b114-4be2fcdd13b9", created_at: "2026-10-14T21:21:13.046834+00:00" },
+    { id: "w1", author: "tg_verifier", entry_kind: "bot-receipt", project: "governance-evolution", summary: "VERIFIED DONE - governance-evolution:move-launcher-scripts: 1 predicate(s) discharged; verification run 0636126a-c9bb-4998-8ad2-4f3bba3a1666", tags: ["tg-verifier", "verified-done"], work_item_id: "a428e538-1b6e-4270-b114-4be2fcdd13b9", created_at: "2026-10-14T21:21:13.046834+00:00" },
   ],
   deploy: [
-    { id: "d1", author: "devops-local", project: "governance-evolution", summary: "Applied deploy-claude_mac from origin/main 68e2539: circuit-breaker now in runtime", tags: ["runtime-deploy"], work_item_id: null, created_at: "2026-10-08T17:51:02.172845+00:00" },
+    { id: "d1", author: "devops-local", entry_kind: "bot-receipt", project: "governance-evolution", summary: "Applied deploy-claude_mac from origin/main 68e2539: circuit-breaker now in runtime", tags: ["runtime-deploy"], work_item_id: null, created_at: "2026-10-08T17:51:02.172845+00:00" },
   ],
 };
 
@@ -111,7 +111,11 @@ export function makeFetch(opts = {}) {
         return rpc(id, text(rows));
       }
       if (params.name === "get_work_item") return rpc(id, text({ ...ROWS.find((r) => r.external_id === a.external_id), description: DESCRIPTIONS[a.external_id] }));
-      if (params.name === "search_worklog") return rpc(id, text(a.author === "tg_verifier" ? WORKLOG.verifier : WORKLOG.deploy));
+      if (params.name === "search_worklog") {
+        // As the ops server since 0.9.39: bot receipts are left out unless exclude_bots is literally false.
+        const rows = a.author === "tg_verifier" ? WORKLOG.verifier : WORKLOG.deploy;
+        return rpc(id, text(a.exclude_bots === false ? rows : rows.filter((r) => r.entry_kind !== "bot-receipt")));
+      }
     }
     if (u.includes("vault")) {
       if (down.has("vault")) return new Response("boom", { status: 502 });

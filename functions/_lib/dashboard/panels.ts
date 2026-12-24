@@ -114,7 +114,8 @@ export async function openWork(src: Sources, config: Config) {
 const daysAgo = (now: Date, d: number) => new Date(now.getTime() - d * 86400000).toISOString();
 
 export async function verifierCloses(src: Sources, config: Config, now: Date) {
-  const rows: any[] = await src.ops("search_worklog", { author: "tg_verifier", tags: ["verified-done"], from_date: daysAgo(now, 14) });
+  // The ops server leaves bot receipts out unless asked, and verifier closes are bot receipts.
+  const rows: any[] = await src.ops("search_worklog", { author: "tg_verifier", tags: ["verified-done"], from_date: daysAgo(now, 14), exclude_bots: false });
   const items = rows
     .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
     .slice(0, 10)
@@ -136,7 +137,8 @@ export async function verifierCloses(src: Sources, config: Config, now: Date) {
 }
 
 export async function runtimeDeploys(src: Sources, originMainSha: string | null, now: Date) {
-  const rows: any[] = await src.ops("search_worklog", { tags: ["runtime-deploy"], from_date: daysAgo(now, 90) });
+  // A script writes these rows, so any of them can be classed as a bot receipt; ask for those too.
+  const rows: any[] = await src.ops("search_worklog", { tags: ["runtime-deploy"], from_date: daysAgo(now, 90), exclude_bots: false });
   const sorted = rows.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
   const items = sorted.slice(0, 5).map((w) => ({ at: iso(w.created_at) as string, author: String(w.author), summary: String(w.summary) }));
   const m = sorted.length ? /origin\/main\s+([0-9a-f]{7,40})/.exec(String(sorted[0].summary)) : null;
