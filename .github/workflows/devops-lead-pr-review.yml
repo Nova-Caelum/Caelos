@@ -44,7 +44,7 @@ jobs:
       issues: write
       actions: read
       id-token: write
-    uses: Nova-Caelum/devops-lead/.github/workflows/devops-lead-pr-review.yml@9bafb290bf2473beedfdcbd4cb7461ccdb82064b
+    uses: Nova-Caelum/devops-lead/.github/workflows/devops-lead-pr-review.yml@96e166cb2cbefbf408c3f25a3739e962cb216a76
     # PIN NOTE: bumped 2026-07-31 from 4729b2b2 (single-tenant, ops-mirror-shaped
     # hardcoded policy) to 0d1b16ce (multi-tenant parameterization — inputs added
     # to workflow_call, defaults preserve ops-mirror behavior). Caelos passes
